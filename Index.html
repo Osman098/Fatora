@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="ar">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>فاتورة ديناميكية مع QR Code</title>
+<style>
+body {font-family: Tahoma, Arial; padding:16px; background:#f9f9f9;}
+#invoice {background:#fff; padding:20px; border:1px solid #ccc; border-radius:6px; max-width:600px; margin:auto;}
+form {max-width:600px; margin:auto; margin-bottom:12px; display:grid; grid-template-columns:1fr 1fr; gap:10px;}
+form input, form button {padding:8px; border-radius:6px; border:1px solid #ccc;}
+form button {grid-column:span 2; background:#007bff; color:#fff; cursor:pointer;}
+table {width:100%; border-collapse: collapse; margin-top:10px;}
+table, th, td {border:1px solid #ccc;}
+th, td {padding:8px; text-align:right;}
+#qrCode {margin-top:12px; text-align:center;}
+.btns {text-align:center; margin-top:10px;}
+button.action-btn {padding:10px 18px; margin:5px; border:none; border-radius:6px; cursor:pointer;}
+#makeShareBtn {background:#007bff; color:#fff;}
+#downloadBtn {background:#28a745; color:#fff;}
+#deleteBtn {background:#dc3545; color:#fff;}
+</style>
+</head>
+<body>
+
+<h2 style="text-align:center">فاتورة العميل</h2>
+
+<form id="productForm">
+  <input type="text" id="clientName" placeholder="اسم العميل" required />
+  <input type="text" id="productName" placeholder="اسم المنتج" required />
+  <input type="number" id="productPrice" placeholder="السعر" required min="0" />
+  <input type="text" id="productQty" placeholder="الكمية (مثال: 4 كيلو)" required />
+  <button type="submit">➕ إضافة للفاتورة</button>
+</form>
+
+<div id="invoice">
+  <p>التاريخ: <span id="date"></span></p>
+  <p>العميل: <span id="invoiceClient">—</span></p>
+  <table id="invoiceTable">
+    <thead>
+      <tr><th>المنتج</th><th>السعر</th><th>الكمية</th><th>الإجمالي</th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+  <p style="text-align:right; margin-top:8px">المجموع: <b id="total">0</b> ج</p>
+  <div id="qrCode"></div>
+</div>
+
+<div class="btns">
+  <button id="makeShareBtn" class="action-btn">📤 إنشاء + مشاركة PDF</button>
+  <button id="downloadBtn" class="action-btn">⬇️ تحميل PDF</button>
+  <button id="deleteBtn" class="action-btn">🗑️ حذف الفاتورة</button>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode/build/qrcode.min.js"></script>
+<script>
+document.getElementById('date').textContent = new Date().toLocaleString();
+const { jsPDF } = window.jspdf;
+let currentBlob = null;
+
+// بيانات المحل
+const store = { name: "محلات البركة", id: 4, contact: "0123456789" }
+
+// DOM
+const form = document.getElementById('productForm');
+const clientInput = document.getElementById('clientName');
+const invoiceClient = document.getElementById('invoiceClient');
+const tbody = document.querySelector('#invoiceTable tbody');
+const totalEl = document.getElementById('total');
+const qrDiv = document.getElementById('qrCode');
+
+// استرجاع البيانات من localStorage
+let invoiceData = JSON.parse(localStorage.getItem('invoiceData')) || { client:'', products:[] };
+if(invoiceData.client){
+  invoiceClient.textContent = invoiceData.client;
+  clientInput.style.display='none';
+}
+invoiceData.products.forEach(p=>addRowToTable(p));
+generateQR();
+
+function addRowToTable(p){
+  const row = document.createElement('tr');
+  let qtyNum = parseFloat(p.qty);
+  let totalText = isNaN(qtyNum) ? `${p.price} × ${p.qty}` : (p.price * qtyNum);
+  row.innerHTML = `<td>${p.name}</td><td>${p.price}</td><td>${p.qty}</td><td>${totalText}</td>`;
+  tbody.appendChild(row);
+  updateTotal();
+}
+
+function updateTotal(){
+  const total = invoiceData.products.reduce((sum,p)=>{
+    const qtyNum = parseFloat(p.qty);
+    return sum + p.price*(isNaN(qtyNum)?1:qtyNum);
+  },0);
+  totalEl.textContent = total;
+}
+
+function generateQR(){
+  qrDiv.innerHTML='';
+  const qrData = `المحل: ${store.name}\nID: ${store.id}\nتواصل: ${store.contact}`;
+  QRCode.toCanvas(qrDiv, qrData, {width:120}, function(error){
+    if(error) console.error(error);
+  });
+}
+
+form.addEventListener('submit', function(e){
+  e.preventDefault();
+  const clientNameVal = clientInput.value.trim();
+  if(!invoiceData.client){
+    if(clientNameVal===''){ alert('أدخل اسم العميل'); return; }
+    invoiceData.client = clientNameVal;
+    invoiceClient.textContent = clientNameVal;
+    clientInput.style.display='none';
+  }
+  const name = document.getElementById('productName').value.trim();
+  const price = parseFloat(document.getElementById('productPrice').value);
+  const qty = document.getElementById('productQty').value.trim();
+  const product = {name, price, qty};
+  invoiceData.products.push(product);
+  localStorage.setItem('invoiceData', JSON.stringify(invoiceData));
+  addRowToTable(product);
+
+  document.getElementById('productName').value='';
+  document.getElementById('productPrice').value='';
+  document.getElementById('productQty').value='';
+});
+
+// PDF
+async function createPdfBlob(){
+  const canvas = await html2canvas(document.getElementById('invoice'), {scale:2, backgroundColor:'#fff'});
+  const imgData = canvas.toDataURL('image/png');
+  const pdf = new jsPDF({unit:'mm', format:'a4'});
+  const pageW = pdf.internal.pageSize.getWidth();
+  const pageH = pdf.internal.pageSize.getHeight();
+  const ratio = Math.min(pageW/canvas.width, pageH/canvas.height);
+  const w = canvas.width*ratio;
+  const h = canvas.height*ratio;
+  pdf.addImage(imgData,'PNG',(pageW-w)/2,20,w,h);
+  currentBlob = pdf.output('blob');
+  return currentBlob;
+}
+
+document.getElementById('makeShareBtn').onclick = async()=>{
+  if(!currentBlob) await createPdfBlob();
+  const file = new File([currentBlob],'فاتورة.pdf',{type:'application/pdf'});
+  if(navigator.canShare && navigator.canShare({files:[file]})){
+    await navigator.share({files:[file], title:'فاتورة', text:'مرفق فاتورة PDF'});
+  } else {
+    const url = URL.createObjectURL(currentBlob);
+    const a = document.createElement('a'); a.href=url; a.download='فاتورة.pdf'; a.click();
+    URL.revokeObjectURL(url);
+  }
+};
+
+document.getElementById('downloadBtn').onclick = async()=>{
+  if(!currentBlob) await createPdfBlob();
+  const url = URL.createObjectURL(currentBlob);
+  const a = document.createElement('a'); a.href=url; a.download='فاتورة.pdf'; a.click();
+  URL.revokeObjectURL(url);
+};
+
+document.getElementById('deleteBtn').onclick = ()=>{
+  invoiceData = { client:'', products:[] };
+  localStorage.removeItem('invoiceData');
+  tbody.innerHTML=''; totalEl.textContent='0'; invoiceClient.textContent='—';
+  clientInput.style.display='inline-block'; clientInput.value='';
+  qrDiv.innerHTML='';
+};
+</script>
+</body>
+</html>
